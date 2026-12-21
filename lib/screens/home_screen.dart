@@ -358,11 +358,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       settings = AndroidSettings(
         accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 0,
+        intervalDuration: _androidLocationUpdateInterval,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: kAppDisplayName,
           notificationText: _rideTrackingNotificationContent,
           enableWakeLock: true,
         ),
+      );
+    } else if (!kIsWeb && io.Platform.isAndroid) {
+      settings = AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        intervalDuration: _androidLocationUpdateInterval,
       );
     } else {
       settings = const LocationSettings(

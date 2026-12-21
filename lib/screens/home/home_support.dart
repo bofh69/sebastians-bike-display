@@ -6,6 +6,9 @@ const int _fitActivityTypeManual = 0;
 const double _minimumPowerForBalanceAverageWatts = 10;
 const double _climbAltitudeSmoothingFactor = 0.25;
 const double _minimumClimbGainMeters = 0.75;
+// geolocator falls back to a 5 s update interval on Android when none is set,
+// which starves speed, distance and climb tracking.
+const Duration _androidLocationUpdateInterval = Duration(seconds: 1);
 const String _rideTrackingNotificationChannelId = 'ride_tracking_lockscreen';
 const int _rideTrackingForegroundServiceNotificationId = 888;
 const String _rideTrackingNotificationContent =
