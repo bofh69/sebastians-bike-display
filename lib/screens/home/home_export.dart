@@ -1,5 +1,22 @@
 part of 'package:simple_bike_display/screens/home_screen.dart';
 
+/// GPX extension elements describing the quality of the GNSS fix behind a
+/// track point. Values that are missing or not finite are left out.
+String gpxGnssQualityExtensions({
+  required double? altitudeAccuracyMeters,
+  required double? gnssSpeedMps,
+  required double? gnssSpeedAccuracyMps,
+}) {
+  String element(String name, double? value, int decimals) {
+    if (value == null || !value.isFinite) return '';
+    return '<sbd:$name>${value.toStringAsFixed(decimals)}</sbd:$name>';
+  }
+
+  return element('altitude_accuracy_m', altitudeAccuracyMeters, 1) +
+      element('gnss_speed_mps', gnssSpeedMps, 2) +
+      element('gnss_speed_accuracy_mps', gnssSpeedAccuracyMps, 2);
+}
+
 extension _HomeScreenExport on _HomeScreenState {
   int _fitTimestamp(DateTime dt) {
     return dt.toUtc().millisecondsSinceEpoch ~/ 1000 - _fitEpochOffsetSeconds;
@@ -137,6 +154,11 @@ extension _HomeScreenExport on _HomeScreenState {
       final accuracyText = hasAccuracy
           ? _escapeXmlText(sample.accuracyMeters!.toStringAsFixed(1))
           : null;
+      final gnssQualityText = gpxGnssQualityExtensions(
+        altitudeAccuracyMeters: sample.altitudeAccuracyMeters,
+        gnssSpeedMps: sample.gnssSpeedMps,
+        gnssSpeedAccuracyMps: sample.gnssSpeedAccuracyMps,
+      );
       final heartRateText = sample.heartRate != null
           ? _escapeXmlText(sample.heartRate!.round().toString())
           : null;
@@ -144,7 +166,7 @@ extension _HomeScreenExport on _HomeScreenState {
           ? _escapeXmlText(sample.cadence!.round().toString())
           : null;
       buffer.writeln(
-        '<trkpt lat="${sample.latitude!.toStringAsFixed(7)}" lon="${sample.longitude!.toStringAsFixed(7)}">${altitudeText != null ? '<ele>$altitudeText</ele>' : ''}<time>$pointTime</time><cmt>$pointComment</cmt><extensions><gpxtpx:TrackPointExtension>${heartRateText != null ? '<gpxtpx:hr>$heartRateText</gpxtpx:hr>' : ''}${cadenceText != null ? '<gpxtpx:cad>$cadenceText</gpxtpx:cad>' : ''}<gpxtpx:speed>$speedText</gpxtpx:speed></gpxtpx:TrackPointExtension><sbd:power_w>$powerText</sbd:power_w>${accuracyText != null ? '<sbd:gps_accuracy_m>$accuracyText</sbd:gps_accuracy_m>' : ''}<sbd:gps_confidence>$confidenceText</sbd:gps_confidence></extensions></trkpt>',
+        '<trkpt lat="${sample.latitude!.toStringAsFixed(7)}" lon="${sample.longitude!.toStringAsFixed(7)}">${altitudeText != null ? '<ele>$altitudeText</ele>' : ''}<time>$pointTime</time><cmt>$pointComment</cmt><extensions><gpxtpx:TrackPointExtension>${heartRateText != null ? '<gpxtpx:hr>$heartRateText</gpxtpx:hr>' : ''}${cadenceText != null ? '<gpxtpx:cad>$cadenceText</gpxtpx:cad>' : ''}<gpxtpx:speed>$speedText</gpxtpx:speed></gpxtpx:TrackPointExtension><sbd:power_w>$powerText</sbd:power_w>${accuracyText != null ? '<sbd:gps_accuracy_m>$accuracyText</sbd:gps_accuracy_m>' : ''}<sbd:gps_confidence>$confidenceText</sbd:gps_confidence>$gnssQualityText</extensions></trkpt>',
       );
     }
 

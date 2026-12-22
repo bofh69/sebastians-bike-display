@@ -359,6 +359,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 0,
         intervalDuration: _androidLocationUpdateInterval,
+        forceLocationManager: _androidReadLocationFromGnssChip,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: kAppDisplayName,
           notificationText: _rideTrackingNotificationContent,
@@ -370,6 +371,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 0,
         intervalDuration: _androidLocationUpdateInterval,
+        forceLocationManager: _androidReadLocationFromGnssChip,
       );
     } else {
       settings = const LocationSettings(
@@ -700,6 +702,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         longitude: _latestPosition?.longitude,
         altitudeMeters: _latestPosition?.altitude,
         accuracyMeters: _latestPosition?.accuracy,
+        altitudeAccuracyMeters:
+            knownAccuracyOrNull(_latestPosition?.altitudeAccuracy),
+        gnssSpeedMps: _latestPosition?.speed,
+        gnssSpeedAccuracyMps:
+            knownAccuracyOrNull(_latestPosition?.speedAccuracy),
         gpsConfidence: _gpsConfidenceFromAccuracy(_latestPosition?.accuracy),
         power: _currentPowerWatts,
         cadence: _data.cadence,

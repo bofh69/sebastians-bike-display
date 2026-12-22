@@ -192,6 +192,35 @@ void main() {
     );
   });
 
+  test('unknown accuracies are reported as null', () {
+    expect(knownAccuracyOrNull(2.5), 2.5);
+    expect(knownAccuracyOrNull(0), isNull);
+    expect(knownAccuracyOrNull(-1), isNull);
+    expect(knownAccuracyOrNull(double.nan), isNull);
+    expect(knownAccuracyOrNull(null), isNull);
+  });
+
+  test('GPX GNSS quality extensions include only known values', () {
+    expect(
+      gpxGnssQualityExtensions(
+        altitudeAccuracyMeters: 3.25,
+        gnssSpeedMps: 1.704,
+        gnssSpeedAccuracyMps: 0.5,
+      ),
+      '<sbd:altitude_accuracy_m>3.3</sbd:altitude_accuracy_m>'
+      '<sbd:gnss_speed_mps>1.70</sbd:gnss_speed_mps>'
+      '<sbd:gnss_speed_accuracy_mps>0.50</sbd:gnss_speed_accuracy_mps>',
+    );
+    expect(
+      gpxGnssQualityExtensions(
+        altitudeAccuracyMeters: null,
+        gnssSpeedMps: double.nan,
+        gnssSpeedAccuracyMps: null,
+      ),
+      '',
+    );
+  });
+
   test('parsePowerBalance decodes half-percent values', () {
     expect(
       parsePowerBalance(flags: 0x0003, rawPedalBalance: 200),

@@ -581,6 +581,7 @@ extension _HomeScreenRecovery on _HomeScreenState {
         longitude: lastSample.longitude,
         altitudeMeters: lastSample.altitudeMeters,
         accuracyMeters: lastSample.accuracyMeters,
+        altitudeAccuracyMeters: lastSample.altitudeAccuracyMeters,
         gpsConfidence: lastSample.gpsConfidence,
         power: null,
         cadence: null,
