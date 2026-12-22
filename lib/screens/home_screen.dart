@@ -605,6 +605,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
 
     final rawSpeedMps = distanceMeters / deltaSeconds;
+    // Speed measured by the GNSS chip (Doppler) is far more accurate than
+    // speed derived from position changes, especially with 1 s updates where
+    // slow movement stays below the jitter threshold.
+    final gnssSpeedMps = reliableGnssSpeedMps(
+      speedMps: position.speed,
+      speedAccuracyMps: position.speedAccuracy,
+    );
     final isLikelyMoving =
         (_smoothedSpeedMps > 1.5) || ((_data.cadence ?? 0) >= 20);
     final jitterThreshold = _adaptiveJitterThresholdMeters(
@@ -625,10 +632,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           bearingDegrees: bearingDegrees,
         )) {
       if (mounted &&
-          distanceMeters < jitterThreshold &&
-          (_data.speed ?? 0) > 0) {
-        _smoothedSpeedMps =
-            _smoothSpeedMps(rawSpeedMps: 0, deltaSeconds: deltaSeconds);
+          (gnssSpeedMps != null ||
+              (distanceMeters < jitterThreshold && (_data.speed ?? 0) > 0))) {
+        _smoothedSpeedMps = _smoothSpeedMps(
+          rawSpeedMps: gnssSpeedMps ?? 0,
+          deltaSeconds: deltaSeconds,
+        );
         setState(() {
           _data.speed = _smoothedSpeedMps * 3.6;
         });
@@ -640,7 +649,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _lastAcceptedBearingDegrees = bearingDegrees;
 
     _smoothedSpeedMps = _smoothSpeedMps(
-      rawSpeedMps: rawSpeedMps,
+      rawSpeedMps: gnssSpeedMps ?? rawSpeedMps,
       deltaSeconds: deltaSeconds,
     );
     final currentAltitude = position.altitude;

@@ -45,6 +45,27 @@ bool shouldAccumulatePowerBalanceSample({
       rightBalance != null;
 }
 
+/// GNSS speed with a worse reported accuracy than this is ignored in favour of
+/// speed derived from position changes.
+const double maximumGnssSpeedAccuracyMps = 1.5;
+
+/// Returns the speed reported by the GNSS chip when it is trustworthy.
+///
+/// Platforms report a speed accuracy of 0 when it is unknown; such speeds are
+/// not trusted, since some providers then report a speed of 0 regardless.
+double? reliableGnssSpeedMps({
+  required double speedMps,
+  required double speedAccuracyMps,
+}) {
+  if (!speedMps.isFinite || speedMps < 0) return null;
+  if (!speedAccuracyMps.isFinite ||
+      speedAccuracyMps <= 0 ||
+      speedAccuracyMps > maximumGnssSpeedAccuracyMps) {
+    return null;
+  }
+  return speedMps;
+}
+
 bool isLocationPermissionSufficientForRideRecording({
   required LocationPermission permission,
   required bool isAndroid,

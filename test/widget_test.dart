@@ -160,6 +160,38 @@ void main() {
     );
   });
 
+  test('GNSS speed is used only when its accuracy is known and good', () {
+    expect(
+      reliableGnssSpeedMps(speedMps: 1.7, speedAccuracyMps: 0.4),
+      1.7,
+    );
+    expect(
+      reliableGnssSpeedMps(
+        speedMps: 5,
+        speedAccuracyMps: maximumGnssSpeedAccuracyMps,
+      ),
+      5,
+    );
+    expect(reliableGnssSpeedMps(speedMps: 0, speedAccuracyMps: 0.3), 0);
+  });
+
+  test('GNSS speed is rejected when unknown, inaccurate or invalid', () {
+    expect(reliableGnssSpeedMps(speedMps: 1.7, speedAccuracyMps: 0), isNull);
+    expect(
+      reliableGnssSpeedMps(speedMps: 1.7, speedAccuracyMps: 1.77),
+      isNull,
+    );
+    expect(reliableGnssSpeedMps(speedMps: -1, speedAccuracyMps: 0.5), isNull);
+    expect(
+      reliableGnssSpeedMps(speedMps: double.nan, speedAccuracyMps: 0.5),
+      isNull,
+    );
+    expect(
+      reliableGnssSpeedMps(speedMps: 1.7, speedAccuracyMps: double.nan),
+      isNull,
+    );
+  });
+
   test('parsePowerBalance decodes half-percent values', () {
     expect(
       parsePowerBalance(flags: 0x0003, rawPedalBalance: 200),
