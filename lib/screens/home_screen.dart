@@ -70,6 +70,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       FlutterBackgroundService();
 
   StreamSubscription<Position>? _positionSubscription;
+  bool _positionStreamUsesForegroundService = false;
+  bool _rideLocationTrackingInterrupted = false;
   Timer? _recordingTimer;
   DateTime? _startTime;
   Position? _lastAcceptedPosition;
@@ -92,8 +94,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool get _supportsBackgroundRideService => !kIsWeb && io.Platform.isIOS;
   bool get _supportsRideCheckpointing => _isMobileTrackingPlatform;
   bool get _hasActiveRideRuntime => _isRunning || _isFinalizingRecoveredRide;
+  // Android keeps ride tracking alive with a location foreground service that
+  // is started while the app is visible, which only needs while-in-use access.
   bool get _rideRecordingRequiresBackgroundLocation =>
-      _supportsBackgroundRideService || (!kIsWeb && io.Platform.isAndroid);
+      _supportsBackgroundRideService;
 
   @override
   void initState() {
@@ -153,6 +157,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       unawaited(_HomeScreenRecovery(this)._persistRideCheckpoint(force: true));
+    }
+
+    if (state == AppLifecycleState.resumed) {
+      _showPendingRideLocationTrackingWarning();
     }
 
     if (!kIsWeb && io.Platform.isAndroid) {
@@ -323,26 +331,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _startLocationStream() async {
     if (!_isMobileTrackingPlatform) return;
     if (!_isRunning && !_isAppInForeground) return;
+    // During an Android ride the stream runs inside a location foreground
+    // service for the whole ride. It is started while the app is visible and
+    // must not be restarted from the background, where Android would refuse to
+    // start a new location foreground service without background access.
+    final useForegroundService = !kIsWeb && io.Platform.isAndroid && _isRunning;
+    if (useForegroundService &&
+        _positionSubscription != null &&
+        _positionStreamUsesForegroundService) {
+      return;
+    }
     final hasPermission = await _ensureLocationPermission(
-      requiresBackgroundUpdates:
-          !kIsWeb &&
-          io.Platform.isAndroid &&
-          _hasActiveRideRuntime &&
-          !_isAppInForeground,
       requestBackgroundPermissionUpgrade: false,
     );
-    if (!hasPermission) return;
+    if (!hasPermission) {
+      if (_isRunning) {
+        _reportRideLocationTrackingInterrupted(
+          'Location permission is no longer available.',
+        );
+      }
+      return;
+    }
 
     final LocationSettings settings;
-    if (!kIsWeb && io.Platform.isAndroid && _isRunning && !_isAppInForeground) {
+    if (useForegroundService) {
       settings = AndroidSettings(
         accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 0,
+        intervalDuration: _androidLocationUpdateInterval,
+        forceLocationManager: _androidReadLocationFromGnssChip,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: kAppDisplayName,
           notificationText: _rideTrackingNotificationContent,
           enableWakeLock: true,
         ),
+      );
+    } else if (!kIsWeb && io.Platform.isAndroid) {
+      settings = AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        intervalDuration: _androidLocationUpdateInterval,
+        forceLocationManager: _androidReadLocationFromGnssChip,
       );
     } else {
       settings = const LocationSettings(
@@ -352,14 +381,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     await _positionSubscription?.cancel();
+    _positionStreamUsesForegroundService = useForegroundService;
     _positionSubscription = Geolocator.getPositionStream(
       locationSettings: settings,
-    ).listen(_handlePosition);
+    ).listen(
+      _handlePosition,
+      onError: (Object error, StackTrace stackTrace) {
+        debugPrint('Location stream failed: $error\n$stackTrace');
+        // Allow the next resume to start a fresh stream.
+        _positionStreamUsesForegroundService = false;
+        if (_isRunning) {
+          _reportRideLocationTrackingInterrupted(
+            'Location tracking stopped: $error',
+          );
+        }
+      },
+    );
   }
 
   Future<void> _stopLocationStream() async {
     await _positionSubscription?.cancel();
     _positionSubscription = null;
+    _positionStreamUsesForegroundService = false;
+  }
+
+  void _reportRideLocationTrackingInterrupted(String reason) {
+    debugPrint('Ride location tracking interrupted: $reason');
+    _rideLocationTrackingInterrupted = true;
+    if (_isAppInForeground) {
+      _showPendingRideLocationTrackingWarning();
+    } else if (!kIsWeb && io.Platform.isAndroid) {
+      unawaited(_showBackgroundRideNotification());
+    }
+  }
+
+  void _showPendingRideLocationTrackingWarning() {
+    if (!_rideLocationTrackingInterrupted || !mounted) return;
+    _rideLocationTrackingInterrupted = false;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'GPS tracking was interrupted. '
+          'Check location permission and battery settings.',
+        ),
+      ),
+    );
   }
 
   Future<void> _pauseSensorsAndLocationWhileIdle() async {
@@ -418,46 +484,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return RideRecordingLocationAccessFailure.locationServicesDisabled;
     }
 
-    if (!_rideRecordingRequiresBackgroundLocation) {
-      final permission = await Geolocator.checkPermission();
-      final hasPermission = isLocationPermissionSufficientForRideRecording(
-        permission: permission,
-        isAndroid: false,
-        requiresBackgroundUpdates: _rideRecordingRequiresBackgroundLocation,
+    if (!kIsWeb && io.Platform.isAndroid) {
+      final permissionState = await _resolveAndroidLocationPermissionState(
+        requestForegroundPermission: false,
+        requestBackgroundPermissionUpgrade: false,
       );
-      return hasPermission
+      return permissionState.hasForegroundPermission
           ? null
           : RideRecordingLocationAccessFailure.locationPermissionRequired;
     }
 
-    if (kIsWeb || !io.Platform.isAndroid) {
-      final permission = await Geolocator.checkPermission();
-      final hasPermission = isLocationPermissionSufficientForRideRecording(
-        permission: permission,
-        isAndroid: false,
-        requiresBackgroundUpdates: true,
-      );
-      if (hasPermission) {
-        return null;
-      }
-      return permission == LocationPermission.whileInUse
-          ? RideRecordingLocationAccessFailure
-              .backgroundLocationPermissionRequired
-          : RideRecordingLocationAccessFailure.locationPermissionRequired;
-    }
-
-    final permissionState = await _resolveAndroidLocationPermissionState(
-      requestForegroundPermission: false,
-      requestBackgroundPermissionUpgrade: false,
+    final permission = await Geolocator.checkPermission();
+    final hasPermission = isLocationPermissionSufficientForRideRecording(
+      permission: permission,
+      isAndroid: false,
+      requiresBackgroundUpdates: _rideRecordingRequiresBackgroundLocation,
     );
-    if (!permissionState.hasForegroundPermission) {
-      return RideRecordingLocationAccessFailure.locationPermissionRequired;
+    if (hasPermission) {
+      return null;
     }
-    if (!permissionState.hasBackgroundPermission) {
-      return RideRecordingLocationAccessFailure
-          .backgroundLocationPermissionRequired;
-    }
-    return null;
+    return _rideRecordingRequiresBackgroundLocation &&
+            permission == LocationPermission.whileInUse
+        ? RideRecordingLocationAccessFailure
+            .backgroundLocationPermissionRequired
+        : RideRecordingLocationAccessFailure.locationPermissionRequired;
   }
 
   Future<bool> _ensureRideRecordingLocationPermission() {
@@ -557,6 +607,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
 
     final rawSpeedMps = distanceMeters / deltaSeconds;
+    // Speed measured by the GNSS chip (Doppler) is far more accurate than
+    // speed derived from position changes, especially with 1 s updates where
+    // slow movement stays below the jitter threshold.
+    final gnssSpeedMps = reliableGnssSpeedMps(
+      speedMps: position.speed,
+      speedAccuracyMps: position.speedAccuracy,
+    );
     final isLikelyMoving =
         (_smoothedSpeedMps > 1.5) || ((_data.cadence ?? 0) >= 20);
     final jitterThreshold = _adaptiveJitterThresholdMeters(
@@ -577,10 +634,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           bearingDegrees: bearingDegrees,
         )) {
       if (mounted &&
-          distanceMeters < jitterThreshold &&
-          (_data.speed ?? 0) > 0) {
-        _smoothedSpeedMps =
-            _smoothSpeedMps(rawSpeedMps: 0, deltaSeconds: deltaSeconds);
+          (gnssSpeedMps != null ||
+              (distanceMeters < jitterThreshold && (_data.speed ?? 0) > 0))) {
+        _smoothedSpeedMps = _smoothSpeedMps(
+          rawSpeedMps: gnssSpeedMps ?? 0,
+          deltaSeconds: deltaSeconds,
+        );
         setState(() {
           _data.speed = _smoothedSpeedMps * 3.6;
         });
@@ -592,7 +651,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _lastAcceptedBearingDegrees = bearingDegrees;
 
     _smoothedSpeedMps = _smoothSpeedMps(
-      rawSpeedMps: rawSpeedMps,
+      rawSpeedMps: gnssSpeedMps ?? rawSpeedMps,
       deltaSeconds: deltaSeconds,
     );
     final currentAltitude = position.altitude;
@@ -643,6 +702,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         longitude: _latestPosition?.longitude,
         altitudeMeters: _latestPosition?.altitude,
         accuracyMeters: _latestPosition?.accuracy,
+        altitudeAccuracyMeters:
+            knownAccuracyOrNull(_latestPosition?.altitudeAccuracy),
+        gnssSpeedMps: _latestPosition?.speed,
+        gnssSpeedAccuracyMps:
+            knownAccuracyOrNull(_latestPosition?.speedAccuracy),
         gpsConfidence: _gpsConfidenceFromAccuracy(_latestPosition?.accuracy),
         power: _currentPowerWatts,
         cadence: _data.cadence,
@@ -719,6 +783,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _lastCheckpointSavedAt = null;
       _lastCheckpointSampleCount = 0;
     });
+    _rideLocationTrackingInterrupted = false;
+
+    if (!kIsWeb && io.Platform.isAndroid) {
+      // Switch to the foreground-service stream while the app is visible so
+      // tracking survives the app going to the background.
+      try {
+        await _startLocationStream();
+      } catch (error, stackTrace) {
+        debugPrint(
+          'Failed to start ride location stream: $error\n$stackTrace',
+        );
+      }
+    }
 
     _recordSample();
     _recordingTimer?.cancel();
@@ -778,6 +855,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() {
       _isRunning = false;
     });
+    _rideLocationTrackingInterrupted = false;
     if (!kIsWeb && io.Platform.isAndroid && _isAppInForeground) {
       try {
         await _startLocationStream();
@@ -828,6 +906,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   String _buildBackgroundRideNotificationContent() {
     final distanceKm = _data.distance ?? 0;
+    if (_rideLocationTrackingInterrupted) {
+      return 'GPS interrupted - open the app · Duration ${_formatDuration(_data.duration)}';
+    }
     return 'Duration ${_formatDuration(_data.duration)} · Distance ${distanceKm.toStringAsFixed(2)} km';
   }
 

@@ -6,6 +6,13 @@ const int _fitActivityTypeManual = 0;
 const double _minimumPowerForBalanceAverageWatts = 10;
 const double _climbAltitudeSmoothingFactor = 0.25;
 const double _minimumClimbGainMeters = 0.75;
+// geolocator falls back to a 5 s update interval on Android when none is set,
+// which starves speed, distance and climb tracking.
+const Duration _androidLocationUpdateInterval = Duration(seconds: 1);
+// Read Android locations from the platform LocationManager (the GNSS chip)
+// instead of the fused location provider. Recorded rides showed the fused
+// provider holding altitude for minutes and then jumping 5-10 m.
+const bool _androidReadLocationFromGnssChip = true;
 const String _rideTrackingNotificationChannelId = 'ride_tracking_lockscreen';
 const int _rideTrackingForegroundServiceNotificationId = 888;
 const String _rideTrackingNotificationContent =
@@ -40,6 +47,33 @@ bool shouldAccumulatePowerBalanceSample({
       (power ?? 0) >= _minimumPowerForBalanceAverageWatts &&
       leftBalance != null &&
       rightBalance != null;
+}
+
+/// Platforms report an accuracy of 0 when it is unknown.
+double? knownAccuracyOrNull(double? accuracy) {
+  if (accuracy == null || !accuracy.isFinite || accuracy <= 0) return null;
+  return accuracy;
+}
+
+/// GNSS speed with a worse reported accuracy than this is ignored in favour of
+/// speed derived from position changes.
+const double maximumGnssSpeedAccuracyMps = 1.5;
+
+/// Returns the speed reported by the GNSS chip when it is trustworthy.
+///
+/// Platforms report a speed accuracy of 0 when it is unknown; such speeds are
+/// not trusted, since some providers then report a speed of 0 regardless.
+double? reliableGnssSpeedMps({
+  required double speedMps,
+  required double speedAccuracyMps,
+}) {
+  if (!speedMps.isFinite || speedMps < 0) return null;
+  if (!speedAccuracyMps.isFinite ||
+      speedAccuracyMps <= 0 ||
+      speedAccuracyMps > maximumGnssSpeedAccuracyMps) {
+    return null;
+  }
+  return speedMps;
 }
 
 bool isLocationPermissionSufficientForRideRecording({
@@ -135,6 +169,9 @@ class _RideSample {
   final double? longitude;
   final double? altitudeMeters;
   final double? accuracyMeters;
+  final double? altitudeAccuracyMeters;
+  final double? gnssSpeedMps;
+  final double? gnssSpeedAccuracyMps;
   final double gpsConfidence;
   final double? power;
   final double? cadence;
@@ -150,6 +187,9 @@ class _RideSample {
     required this.longitude,
     required this.altitudeMeters,
     required this.accuracyMeters,
+    this.altitudeAccuracyMeters,
+    this.gnssSpeedMps,
+    this.gnssSpeedAccuracyMps,
     required this.gpsConfidence,
     required this.power,
     required this.cadence,
@@ -166,6 +206,9 @@ class _RideSample {
         'longitude': longitude,
         'altitudeMeters': altitudeMeters,
         'accuracyMeters': accuracyMeters,
+        'altitudeAccuracyMeters': altitudeAccuracyMeters,
+        'gnssSpeedMps': gnssSpeedMps,
+        'gnssSpeedAccuracyMps': gnssSpeedAccuracyMps,
         'gpsConfidence': gpsConfidence,
         'power': power,
         'cadence': cadence,
@@ -182,6 +225,11 @@ class _RideSample {
         longitude: (json['longitude'] as num?)?.toDouble(),
         altitudeMeters: (json['altitudeMeters'] as num?)?.toDouble(),
         accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble(),
+        altitudeAccuracyMeters:
+            (json['altitudeAccuracyMeters'] as num?)?.toDouble(),
+        gnssSpeedMps: (json['gnssSpeedMps'] as num?)?.toDouble(),
+        gnssSpeedAccuracyMps:
+            (json['gnssSpeedAccuracyMps'] as num?)?.toDouble(),
         gpsConfidence: (json['gpsConfidence'] as num?)?.toDouble() ?? 0,
         power: (json['power'] as num?)?.toDouble(),
         cadence: (json['cadence'] as num?)?.toDouble(),
